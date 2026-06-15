@@ -1,5 +1,5 @@
 const db = require('../db');
-const emailService = require('../lib/emailService');
+const emailQueue = require('../queues/email.queue');
 
 /**
  * Get Order History for the authenticated user.
@@ -98,9 +98,11 @@ const createOrder = async (req, res) => {
             );
         }
 
-        // // Send confirmation email before responding
-        // [PLANTED PROBLEM]: This will block for 300-800ms
-        await emailService.sendConfirmation(orderId, req.user.email);
+        // Queue email asynchronously with BullMQ
+        await emailQueue.add('order-confirmation', {
+            orderId,
+            email: req.user.email
+        });
 
         res.status(201).json({
             message: 'Order created successfully!',

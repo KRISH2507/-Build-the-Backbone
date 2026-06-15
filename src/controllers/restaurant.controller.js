@@ -1,15 +1,32 @@
 const db = require('../db');
+const redis = require('../lib/redis');
 
 /**
- * Get List of Restaurants with filters.
- * 
- * [PLANTED PERFORMANCE PROBLEM 3]
- * Missing indexes on WHERE and JOIN columns in the database.
- * This query will scan the full table even with a simple city filter.
+ * Get List of Restaurants with Redis caching
+ * Cache TTL: 300 seconds
  */
 const getRestaurants = async (req, res) => {
     const { city, limit = 20, offset = 0 } = req.query;
+    
+    // Generate cache key
+    const cacheKey = city 
+        ? `restaurants:city=${city}:limit=${limit}:offset=${offset}`
+        : `restaurants:all:limit=${limit}:offset=${offset}`;
 
+    try {
+        // Try cache first
+        const cached = await redis.get(cacheKey);
+        if (cached) {
+            console.log(`[Cache] HIT: ${cacheKey}`);
+            res.setHeader('X-Cache', 'HIT');
+            return res.json(JSON.parse(cached));
+        }
+    } catch (err) {
+        console.error('[Cache] Redis error:', err.message);
+    }
+
+    // Cache MISS - query database
+    console.log(`[Cache] MISS: ${cacheKey}`);
     let queryStr = 'SELECT * FROM restaurants';
     const params = [];
 
@@ -25,10 +42,20 @@ const getRestaurants = async (req, res) => {
 
     const result = await db.query(queryStr, params);
 
-    res.json({
+    const response = {
         total: result.rowCount,
         restaurants: result.rows
-    });
+    };
+
+    // Store in cache (TTL: 300s)
+    try {
+        await redis.setex(cacheKey, 300, JSON.stringify(response));
+    } catch (err) {
+        console.error('[Cache] Failed to set:', err.message);
+    }
+
+    res.setHeader('X-Cache', 'MISS');
+    res.json(response);
 };
 
 /**
