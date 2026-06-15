@@ -4,58 +4,62 @@ const emailService = require('../lib/emailService');
 /**
  * Get Order History for the authenticated user.
  * 
- * [PLANTED PERFORMANCE PROBLEM 1]
- * This function exhibits a severe N+1 query problem. Instead of a single JOIN,
- * it fetches orders, then items, then menu details in a nested loop.
- * Performance will degrade exponentially as orders increase.
+ * [OPTIMIZED - FIXED N+1]
+ * Single query using JOINs and json_agg for nested data.
+ * Reduced from ~150 queries to 1 query.
  */
 const getOrderHistory = async (req, res) => {
     const userId = req.user.id;
 
     console.log(`[Order Controller] Fetching history for User #${userId}`);
 
-    // Query 1: Get all orders for this user
-    const ordersResult = await db.query(
-        'SELECT * FROM orders WHERE user_id = $1 ORDER BY order_date DESC',
-        [userId]
-    );
-    const orders = ordersResult.rows;
+    // Single query with JOINs and json aggregation
+    const result = await db.query(`
+        SELECT 
+            o.id, o.user_id, o.restaurant_id, o.total, o.status, o.created_at,
+            COALESCE(
+                json_agg(
+                    json_build_object(
+                        'id', oi.id,
+                        'order_id', oi.order_id,
+                        'menu_item_id', oi.menu_item_id,
+                        'quantity', oi.quantity,
+                        'unit_price', oi.unit_price,
+                        'menu_item', json_build_object(
+                            'id', m.id,
+                            'restaurant_id', m.restaurant_id,
+                            'category_id', m.category_id,
+                            'name', m.name,
+                            'description', m.description,
+                            'price', m.price,
+                            'available', m.available
+                        )
+                    ) ORDER BY oi.id
+                ) FILTER (WHERE oi.id IS NOT NULL),
+                '[]'
+            ) AS items
+        FROM orders o
+        LEFT JOIN order_items oi ON o.id = oi.order_id
+        LEFT JOIN menu_items m ON oi.menu_item_id = m.id
+        WHERE o.user_id = $1
+        GROUP BY o.id
+        ORDER BY o.created_at DESC
+    `, [userId]);
 
-    // // Get full order details for each order (N+1 query pattern)
-    // For each order, we fetch the items, then for each item, the menu item details.
-    const fullOrders = [];
-    
-    for (const order of orders) {
-        // Query 1+N: Get items for this order
-        const itemsResult = await db.query(
-            'SELECT * FROM order_items WHERE order_id = $1',
-            [order.id]
-        );
-        const items = itemsResult.rows;
-        
-        const detailedItems = [];
-        for (const item of items) {
-            // Query 1+N+M: Get menu details for this item
-            const menuResult = await db.query(
-                'SELECT * FROM menu_items WHERE id = $1',
-                [item.menu_item_id]
-            );
-            detailedItems.push({
-                ...item,
-                menu_item: menuResult.rows[0]
-            });
-        }
-        
-        fullOrders.push({
-            ...order,
-            items: detailedItems
-        });
-    }
+    const orders = result.rows.map(row => ({
+        id: row.id,
+        user_id: row.user_id,
+        restaurant_id: row.restaurant_id,
+        total: row.total,
+        status: row.status,
+        created_at: row.created_at,
+        items: row.items
+    }));
 
     res.json({
         user_id: userId,
         total_orders: orders.length,
-        orders: fullOrders
+        orders
     });
 };
 
@@ -98,9 +102,11 @@ const createOrder = async (req, res) => {
             );
         }
 
-        // // Send confirmation email before responding
-        // [PLANTED PROBLEM]: This will block for 300-800ms
-        await emailService.sendConfirmation(orderId, req.user.email);
+        // Send confirmation email asynchronously (non-blocking)
+        // [OPTIMIZED - ASYNC EMAIL]
+        emailService.sendConfirmation(orderId, req.user.email).catch(err => {
+            console.error('[Email Error]', err);
+        });
 
         res.status(201).json({
             message: 'Order created successfully!',

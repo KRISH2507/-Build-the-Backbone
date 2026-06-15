@@ -15,7 +15,8 @@ CREATE TABLE users (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     email VARCHAR(255) UNIQUE NOT NULL,
-    password VARCHAR(255) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    address TEXT,
     phone VARCHAR(20),
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -47,7 +48,7 @@ CREATE TABLE menu_items (
     name VARCHAR(255) NOT NULL,
     description TEXT,
     price DECIMAL(8,2) NOT NULL CHECK(price > 0),
-    available BOOLEAN DEFAULT true
+    is_available BOOLEAN DEFAULT true
     -- [INTENTIONAL PERFORMANCE PROBLEM] No index on restaurant_id or category_id
 );
 
@@ -56,8 +57,10 @@ CREATE TABLE orders (
     id SERIAL PRIMARY KEY,
     user_id INT REFERENCES users(id),
     restaurant_id INT REFERENCES restaurants(id),
-    total DECIMAL(10,2) NOT NULL,
+    total_amount DECIMAL(10,2) NOT NULL,
+    delivery_fee DECIMAL(10,2) DEFAULT 0,
     status VARCHAR(50) DEFAULT 'pending' CHECK(status IN ('pending','confirmed','preparing','delivered','cancelled')),
+    order_date TIMESTAMPTZ DEFAULT NOW(),
     created_at TIMESTAMPTZ DEFAULT NOW()
     -- [INTENTIONAL PERFORMANCE PROBLEM] No index on user_id or restaurant_id
 );
@@ -68,7 +71,8 @@ CREATE TABLE order_items (
     order_id INT REFERENCES orders(id),
     menu_item_id INT REFERENCES menu_items(id),
     quantity INT NOT NULL CHECK(quantity > 0),
-    unit_price DECIMAL(8,2) NOT NULL
+    unit_price DECIMAL(8,2) NOT NULL,
+    subtotal DECIMAL(10,2) NOT NULL
     -- [INTENTIONAL PERFORMANCE PROBLEM] No index on order_id
 );
 

@@ -47,7 +47,7 @@ LATERAL (VALUES ('Starters'), ('Main Course'), ('Breads'), ('Beverages'), ('Dess
 
 -- 4. Menu Items (5-8 per category ~ 3000 items)
 -- Creating a pool of Indian item names for each category
-INSERT INTO menu_items (restaurant_id, category_id, name, description, price)
+INSERT INTO menu_items (restaurant_id, category_id, name, description, price, is_available)
 SELECT 
     c.restaurant_id,
     c.id,
@@ -65,13 +65,14 @@ SELECT
         WHEN 'Breads' THEN 40 + (k * 10)
         WHEN 'Beverages' THEN 60 + (k * 15)
         ELSE 120 + (k * 25)
-    END
+    END,
+    TRUE
 FROM categories c,
 generate_series(1, 6) AS k; -- 6 items per category
 
 -- 5. Orders (5,000)
 -- Distributed across 1000 users, approx 5 orders each.
-INSERT INTO orders (user_id, restaurant_id, total, status)
+INSERT INTO orders (user_id, restaurant_id, total_amount, status)
 SELECT 
     (i % 1000) + 1, -- user_id
     (i % 100) + 1,  -- restaurant_id
@@ -97,7 +98,7 @@ WHERE m.id % 5 = 0; -- Select roughly 1/5th of menu items per order to simulate 
 
 -- 7. Update Order Totals
 UPDATE orders o 
-SET total = (SELECT COALESCE(SUM(quantity * unit_price), 0) FROM order_items WHERE order_id = o.id);
+SET total_amount = (SELECT COALESCE(SUM(quantity * unit_price), 0) FROM order_items WHERE order_id = o.id);
 
 -- 8. Reviews (2,000)
 INSERT INTO reviews (user_id, restaurant_id, rating, comment)
